@@ -192,3 +192,12 @@
   }
 }
 
+
+.brand-type-applications .font-display,
+.brand-type-applications h1,
+.brand-type-applications h2,
+.brand-type-applications h3,
+.brand-type-applications h4 {
+  font-family: var(--brand-display-family);
+  font-weight: var(--brand-display-weight);
+}

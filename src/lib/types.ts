@@ -6,7 +6,23 @@
 // ---------------------------------------------------------------------------
 // Briefing - dados coletados nos formulários de criação (Fluxo A e B)
 // ---------------------------------------------------------------------------
+export interface BrandFont {
+  family: string;
+  source: "google" | "upload";
+  weight: number;
+  data?: string;
+  filename?: string;
+}
+
+export interface BrandTypography {
+  logo: BrandFont;
+  display: BrandFont;
+  body: BrandFont;
+}
+
 export interface BriefingData {
+  logoFontFamily?: string;
+  logoFontWeight?: number;
   // === Obrigatório ===
   nome: string;
   nicho: string; // Ex: "SaaS B2B", "Clínica de Estética", "E-commerce Fashion"
@@ -67,6 +83,8 @@ export interface Brand {
 
   // Valores estratégicos
   values: { name: string; description: string }[];
+
+  typography?: BrandTypography;
 
   // Paleta cromática
   palette: BrandPalette;

@@ -13,6 +13,8 @@ import type { BriefingData, GeneratedLogo, LogoGenerationResult } from "../types
 // Schemas de validação
 // ---------------------------------------------------------------------------
 const BriefingSchema = z.object({
+  logoFontFamily: z.string().max(100).optional(),
+  logoFontWeight: z.number().int().min(100).max(900).optional(),
   nome: z.string().min(1),
   nicho: z.string().min(1),
   publicoAlvo: z.string().min(1),
@@ -72,6 +74,10 @@ export function getGeminiApiKey(): string | undefined {
 // Mapeamento Tipográfico Inteligente por Nicho e Tom
 // ---------------------------------------------------------------------------
 function selectGoogleFont(briefing: BriefingData): { fontName: string; fontUrl: string } {
+  if (briefing.logoFontFamily && /^[\p{L}\p{N} ._+-]{1,100}$/u.test(briefing.logoFontFamily)) {
+    const family = briefing.logoFontFamily;
+    return { fontName: family, fontUrl: `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@${briefing.logoFontWeight || 700}&display=swap` };
+  }
   const nicho = (briefing.nicho || "").toLowerCase();
   const estilo = (briefing.estiloVisual || "").toLowerCase();
   const tom = (briefing.tomDeVoz || "").toLowerCase();
@@ -191,7 +197,7 @@ ${variationConcept}
   <defs>
     <style>
       @import url('${fontUrl}');
-      .brand-name { font-family: '${fontName}', sans-serif; font-size: ${brandFontSize}; font-weight: 700; fill: #1A1A1A; }
+      .brand-name { font-family: '${fontName}', sans-serif; font-size: ${brandFontSize}; font-weight: ${briefing.logoFontWeight || 700}; fill: #1A1A1A; }
       .brand-niche { font-family: '${fontName}', sans-serif; font-size: 16px; font-weight: 400; fill: #666666; letter-spacing: 3px; text-transform: uppercase; }
     </style>
     <linearGradient id="brandGrad_${optionNumber}" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -242,7 +248,7 @@ ${existingSvg}
 1. Mantenha estritamente o esqueleto viewBox="0 0 500 200", com importação de Google Fonts, grupo do ícone <g transform="translate(30, 40)"> e textos <text x="160"...> à direita.
 2. Aplique com máxima fidelidade e maestria estética EXATAMENTE as alterações pedidas pelo cliente (ex: simplificar formas, alterar cores de fill/stroke, mudar espessura de traços, deixar mais orgânico ou mais geométrico).
 3. Mantenha os nomes e textos corretos: Nome "${briefing.nome}" e Nicho "${briefing.nicho}".
-4. Retorne apenas o código SVG completo, válido e limpo.
+4. Mantenha a família tipográfica escolhida: "${fontName}", peso ${briefing.logoFontWeight || 700}. Preserve os textos como elementos <text>. Retorne apenas o código SVG completo, válido e limpo.
 
 === REGRA DE SAÍDA ===
 Retorne APENAS o código SVG (<svg ...> ... </svg>). Sem markdown, sem explicações adicionais.`;
@@ -301,7 +307,7 @@ function generateFallbackSvg(briefing: BriefingData, optionNumber: 1 | 2, seed?:
   <defs>
     <style>
       @import url('${fontUrl}');
-      .brand-name { font-family: '${fontName}', sans-serif; font-size: ${nameFontSize}; font-weight: 700; fill: #1A1A1A; }
+      .brand-name { font-family: '${fontName}', sans-serif; font-size: ${nameFontSize}; font-weight: ${briefing.logoFontWeight || 700}; fill: #1A1A1A; }
       .brand-niche { font-family: '${fontName}', sans-serif; font-size: 16px; font-weight: 400; fill: #666666; letter-spacing: 3px; text-transform: uppercase; }
     </style>
     <linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">

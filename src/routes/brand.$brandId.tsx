@@ -8,7 +8,9 @@ import { LogoMark } from "@/components/brand/LogoMark";
 import { useState, useEffect } from "react";
 import { toast, Toaster } from "sonner";
 import { Upload, X, Check, Settings, Link2, Copy, Trash2, Lock, ArrowLeft, ShieldAlert, Eye, EyeOff, LayoutDashboard, Plus } from "lucide-react";
-import type { BriefingData } from "@/lib/types";
+import type { BriefingData, BrandTypography, BrandFont } from "@/lib/types";
+import { TypographyFields, useBrandFont } from "@/components/brand/TypographyFields";
+import { emptyTypography, getBrandTypography, fontFamily, fontRoles, typographyError } from "@/lib/typography";
 import { getCleanHeroTitle, getCleanHeroDescription, getBrandVoiceGuidelines } from "@/lib/brand-utils";
 import { DEFAULT_BRANDS, defaultMicrosistec } from "@/data/default-brands";
 import { sortBrandsWithMicrosistecFirst, matchBrandByIdOrSlug } from "@/lib/utils";
@@ -65,6 +67,7 @@ interface BrandData {
   heroTitle?: string;
   voiceExamples?: { ok: string[]; no: string[] };
   briefing?: BriefingData;
+  typography?: BrandTypography;
   createdAt?: string;
 }
 
@@ -174,21 +177,23 @@ function Dont({ logoUrl, symbolUrl, logoReverseUrl, symbolReverseUrl, brandName,
   );
 }
 
-function FontShowcase({ family, role, sample, specs, big, mono }: { family: string; role: string; sample: string; specs: string; big?: boolean; mono?: boolean }) {
+function FontShowcase({ font, role, sample, big, status }: { font: BrandFont; role: string; sample: string; big?: boolean; status: string }) {
   return (
-    <div className="rounded-2xl border border-border bg-card p-8 md:p-10">
+    <div className="rounded-2xl border border-border bg-card p-6 md:p-10">
       <div className="flex flex-wrap items-baseline gap-3 mb-6">
-        <div className="text-[11px] font-mono uppercase tracking-widest text-primary">{role}</div>
-        <div className="text-sm text-muted-foreground">·</div>
-        <div className="text-sm font-mono">{family}</div>
+        <span className="text-[11px] font-mono uppercase tracking-widest text-primary">{role}</span>
+        <span className="text-sm font-mono">{font.family || "Não informada"}</span>
       </div>
-      <div
-        className={big ? "text-2xl sm:text-4xl md:text-5xl tracking-tight font-semibold" : mono ? "text-lg sm:text-xl" : "text-base sm:text-lg leading-relaxed"}
-        style={{ fontFamily: mono ? "JetBrains Mono, monospace" : family === "Inter" ? "Inter, sans-serif" : "Space Grotesk, sans-serif" }}
-      >
-        {sample}
-      </div>
-      <div className="mt-6 pt-6 border-t border-border text-xs font-mono text-muted-foreground">{specs}</div>
+      {font.family ? <>
+        <div className={big ? "text-2xl sm:text-4xl md:text-5xl break-words" : "text-base sm:text-lg leading-relaxed break-words"} style={{ fontFamily: fontFamily(font), fontWeight: font.weight }}>{sample}</div>
+        <div className="mt-4 text-lg break-words" style={{ fontFamily: fontFamily(font), fontWeight: font.weight }}>ABCDEFGHIJKLMNOPQRSTUVWXYZ · abcdefghijklmnopqrstuvwxyz · 0123456789</div>
+        <div className="mt-6 pt-4 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>Peso: {font.weight} · {font.source === "google" ? "Google Fonts" : "Arquivo próprio"}</span>
+          {font.source === "google" && <a className="text-primary underline" href={`https://fonts.google.com/?query=${encodeURIComponent(font.family)}`} target="_blank" rel="noreferrer">Ver fonte no Google Fonts</a>}
+          {font.source === "upload" && font.data && <a className="text-primary underline" download={font.filename || "fonte"} href={font.data}>Baixar arquivo</a>}
+        </div>
+        {status !== "ready" && <p className="mt-2 text-xs text-muted-foreground">{status === "error" ? "Fonte indisponível. O exemplo está usando uma fonte de reserva." : "Carregando fonte…"}</p>}
+      </> : <p className="text-sm text-muted-foreground">A família tipográfica ainda não foi confirmada. Configure em Editar manual.</p>}
     </div>
   );
 }
@@ -578,6 +583,12 @@ function BrandBookRoute() {
   const { brandId } = Route.useParams();
   const router = useRouter();
   const [brand, setBrand] = useState<BrandData | null>(null);
+  const typography = brand ? getBrandTypography(brand) : emptyTypography();
+  const logoFontStatus = useBrandFont(typography.logo);
+  const displayFontStatus = useBrandFont(typography.display);
+  const bodyFontStatus = useBrandFont(typography.body);
+  const [testerRole, setTesterRole] = useState<keyof BrandTypography>("display");
+  const [editTypography, setEditTypography] = useState(emptyTypography);
   const [notFound, setNotFound] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -717,6 +728,7 @@ function BrandBookRoute() {
   const handleOpenEditModal = () => {
     if (!brand) return;
     setEditBrandName(brand.name);
+    setEditTypography(getBrandTypography(brand));
     setEditHeroTitle(brand.heroTitle || getCleanHeroTitle(brand));
     setEditDescription(brand.description);
     setEditLogoBase64(brand.logoUrl || "");
@@ -785,8 +797,11 @@ function BrandBookRoute() {
     e.preventDefault();
     if (!brand) return;
 
+    const fontError = typographyError(editTypography);
+    if (fontError) { toast.error(fontError); return; }
     const updatedBrand: BrandData = {
       ...brand,
+      typography: editTypography,
       name: editBrandName,
       heroTitle: editHeroTitle.trim() || undefined,
       description: editDescription,
@@ -832,7 +847,10 @@ function BrandBookRoute() {
      } else {
        updatedBrands = sortBrandsWithMicrosistecFirst([...currentBrands, updatedBrand]);
      }
-     localStorage.setItem("custom_brands", JSON.stringify(updatedBrands));
+     try { localStorage.setItem("custom_brands", JSON.stringify(updatedBrands)); } catch {
+       localStorage.setItem("custom_brands", JSON.stringify(currentBrands.filter(b => b.id !== brand.id)));
+       console.warn("Cache local cheio; salvando no servidor.");
+     }
 
       // Sync modifications to the server
       try {
@@ -847,7 +865,7 @@ function BrandBookRoute() {
   };
   
   // Typo tester states
-  const [customText, setCustomText] = useState("Engenharia digital, sem fricção.");
+  const [customText, setCustomText] = useState("Aa — Identidade visual");
   const [fontSize, setFontSize] = useState(36);
   const [lineHeight, setLineHeight] = useState(1.4);
   const [letterSpacing, setLetterSpacing] = useState(-0.02);
@@ -1511,53 +1529,33 @@ function BrandBookRoute() {
       {/* TIPOGRAFIA */}
       <Section id="tipografia" eyebrow="04 · Tipografia" title="Vozes da marca">
         <div className="space-y-8">
-          <FontShowcase
-            family="Space Grotesk"
-            role="Display / Títulos"
-            sample="Engenharia digital, sem fricção."
-            specs="Pesos: 500 · 600 · 700  ·  Tracking: -0.02em"
-            big
-          />
-          <FontShowcase
-            family="Inter"
-            role="Corpo / UI"
-            sample={`A ${brand.name} projeta sistemas de software para empresas que precisam de precisão, escalabilidade e previsibilidade. Cada componente da nossa marca segue a mesma disciplina.`}
-            specs="Pesos: 400 · 500 · 600 · 700  ·  Line-height: 1.55"
-          />
-          <FontShowcase
-            family="JetBrains Mono"
-            role="Código / Etiquetas técnicas"
-            sample="const trust = precision + simplicity;"
-            specs="Pesos: 400 · 500  ·  Uso: dados, snippets, metadados"
-            mono
-          />
+          {!brand.typography && <p className="text-sm text-muted-foreground">Manual anterior à configuração tipográfica. As fontes de títulos e corpo são as referências do modelo original; confirme as famílias em Editar manual.</p>}
+          <FontShowcase font={typography.logo} role="Logotipo" sample={brand.name} big status={logoFontStatus} />
+          <FontShowcase font={typography.display} role="Títulos / Destaques" sample={getCleanHeroTitle(brand)} big status={displayFontStatus} />
+          <FontShowcase font={typography.body} role="Texto / Corpo / UI" sample={brand.description} status={bodyFontStatus} />
 
-          {/* Hierarchy */}
           <div className="rounded-2xl border border-border bg-card p-6 md:p-10">
             <div className="space-y-6">
-              <Row label="H1 · 56/60 · Space Grotesk 600">
-                <div className="font-display font-semibold text-3xl sm:text-5xl tracking-tight">Construímos sistemas</div>
-              </Row>
-              <Row label="H2 · 36/44 · Space Grotesk 600">
-                <div className="font-display font-semibold text-2xl sm:text-3xl tracking-tight">Plataforma de operações</div>
-              </Row>
-              <Row label="H3 · 22/30 · Space Grotesk 500">
-                <div className="font-display font-medium text-lg sm:text-xl">Integração contínua</div>
-              </Row>
-              <Row label="Body · 16/26 · Inter 400">
-                <div className="text-sm sm:text-base max-w-xl text-muted-foreground leading-relaxed">
-                  Texto corrido para parágrafos e descrições de produto. Mantenha 60–75 caracteres por linha.
-                </div>
-              </Row>
-              <Row label="Caption · 12/16 · Inter 500 · uppercase 0.18em">
-                <div className="text-xs font-medium uppercase tracking-widest text-primary">Status do sistema</div>
-              </Row>
+              {[
+                { label: "H1 · 56/60", font: typography.display, sample: getCleanHeroTitle(brand), cls: "text-3xl sm:text-5xl tracking-tight" },
+                { label: "H2 · 36/44", font: typography.display, sample: brand.name, cls: "text-2xl sm:text-3xl tracking-tight" },
+                { label: "H3 · 22/30", font: typography.display, sample: "Identidade visual", cls: "text-lg sm:text-xl" },
+                { label: "Body · 16/26", font: typography.body, sample: brand.description, cls: "text-sm sm:text-base max-w-xl text-muted-foreground leading-relaxed" },
+                { label: "Caption · 12/16", font: typography.body, sample: "Comunicação da marca", cls: "text-xs uppercase tracking-widest text-primary" },
+              ].map(({label, font, sample, cls}) => (
+                <Row key={label} label={`${label} · ${font.family || "Não informada"}${font.family ? " " + font.weight : ""}`}>
+                  <div className={cls} style={{ fontFamily: fontFamily(font), fontWeight: font.weight }}>{sample}</div>
+                </Row>
+              ))}
             </div>
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-6 md:p-8 space-y-6">
             <div>
               <h3 className="text-xs font-mono uppercase tracking-widest text-primary">Laboratório de Tipografia</h3>
+              <select aria-label="Fonte para testar" value={testerRole} onChange={e => setTesterRole(e.target.value as keyof BrandTypography)} className="mt-3 rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                {fontRoles.map(([role, label]) => <option key={role} value={role}>{label} — {typography[role].family || "Não informada"}</option>)}
+              </select>
               <p className="text-xs text-muted-foreground mt-1">Interaja com as fontes do sistema em tempo real.</p>
             </div>
             <div className="space-y-4">
@@ -1605,7 +1603,7 @@ function BrandBookRoute() {
 
               <div
                 className="p-6 rounded-xl border border-border bg-muted/30 min-h-[100px] flex items-center justify-center text-center overflow-hidden"
-                style={{ fontSize, letterSpacing: `${letterSpacing}em`, lineHeight, fontFamily: "Space Grotesk, sans-serif" }}
+                style={{ fontSize, letterSpacing: `${letterSpacing}em`, lineHeight, fontFamily: fontFamily(typography[testerRole]), fontWeight: typography[testerRole].weight }}
               >
                 {customText}
               </div>
@@ -1616,7 +1614,7 @@ function BrandBookRoute() {
 
       {/* APLICAÇÕES */}
       <Section id="aplicacoes" eyebrow="05 · Aplicações" title="A marca em movimento">
-        <div className="space-y-10">
+        <div className="space-y-10 brand-type-applications" style={{ fontFamily: fontFamily(typography.body), fontWeight: typography.body.weight, ["--brand-display-family" as string]: fontFamily(typography.display), ["--brand-display-weight" as string]: typography.display.weight }}>
           {/* Website header/hero preview */}
           <div className="rounded-2xl border border-border bg-card overflow-hidden">
             <div className="bg-muted/30 px-6 py-4 border-b border-border flex items-center justify-between gap-4">
@@ -2650,6 +2648,8 @@ $ink: ${brand.palette.neutrals[3].hex};
                   />
                 </div>
               </div>
+
+              <TypographyFields value={editTypography} onChange={setEditTypography} />
 
               {/* Hero Title (H1) Input */}
               <div>

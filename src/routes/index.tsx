@@ -13,6 +13,8 @@ import { DynamicLogoMark } from "@/components/brand/DynamicLogoMark";
 import { loadBrandsServer, saveBrandServer, saveAllBrandsServer, deleteBrandServer } from "@/lib/api/brands.functions";
 import { generateLogosWithAI, refineLogoWithAI, regenerateAllLogosWithAI, generateBrandSvgVariations } from "@/lib/api/ai-logo.functions";
 import { generateManualWithAI } from "@/lib/api/ai-manual.functions";
+import { TypographyFields } from "@/components/brand/TypographyFields";
+import { emptyTypography, resolveTypography, typographyError, extractSvgFont, embedLogoFont } from "@/lib/typography";
 import type { Brand, BriefingData, GeneratedLogo } from "@/lib/types";
 import { getCleanHeroTitle, getCleanHeroDescription } from "@/lib/brand-utils";
 import { isAdminAuthenticated, loginAdmin, logoutAdmin } from "@/lib/auth";
@@ -211,6 +213,7 @@ function Dashboard() {
 
   // ── Flow A states ──
   const [isGeneratingFlowA, setIsGeneratingFlowA] = useState(false);
+  const [faTypography, setFaTypography] = useState(emptyTypography);
   const [faBrandName, setFaBrandName] = useState("");
   const [faLogoBase64, setFaLogoBase64] = useState("");
   const [faSymbolBase64, setFaSymbolBase64] = useState("");
@@ -232,6 +235,7 @@ function Dashboard() {
 
   // ── Flow B states ──
   const [flowBStep, setFlowBStep] = useState<"briefing" | "loading-logos" | "logos" | "loading-manual">("briefing");
+  const [fbTypography, setFbTypography] = useState(emptyTypography);
   const [fbNome, setFbNome] = useState("");
   const [fbNicho, setFbNicho] = useState("");
   const [fbPublicoAlvo, setFbPublicoAlvo] = useState("");
@@ -281,7 +285,11 @@ function Dashboard() {
     const currentMerged = getMergedBrands();
     const filtered = currentMerged.filter(b => b.id !== newBrand.id);
     const updated = sortBrandsWithMicrosistecFirst([...filtered, newBrand]);
-    localStorage.setItem("custom_brands", JSON.stringify(updated));
+    try { localStorage.setItem("custom_brands", JSON.stringify(updated)); } catch {
+      const cached = JSON.parse(localStorage.getItem("custom_brands") || "[]") as Brand[];
+      localStorage.setItem("custom_brands", JSON.stringify(cached.filter(b => b.id !== newBrand.id)));
+      console.warn("Cache local cheio; salvando no servidor.");
+    }
     const deletedIds: string[] = JSON.parse(localStorage.getItem("deleted_brand_ids") || "[]");
     localStorage.setItem("deleted_brand_ids", JSON.stringify(deletedIds.filter(id => id !== newBrand.id)));
     
@@ -323,6 +331,13 @@ function Dashboard() {
   // ── Flow A handlers ──
   const handleFaLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; if (!file) return;
+    if (file.name.toLowerCase().endsWith(".svg")) {
+      const detected = extractSvgFont(await file.text());
+      if (detected) {
+        setFaTypography(prev => prev.logo.family ? prev : { ...prev, logo: detected });
+        toast.info(`Fonte declarada no SVG: ${detected.family}. Confirme na tipografia.`);
+      }
+    }
     const reader = new FileReader();
     reader.onloadend = async () => {
       const b64 = reader.result as string;
@@ -339,6 +354,7 @@ function Dashboard() {
   };
 
   const resetFlowA = () => {
+    setFaTypography(emptyTypography());
     setFaBrandName(""); setFaLogoBase64(""); setFaSymbolBase64("");
     setFaLogoReverseBase64(""); setFaSymbolReverseBase64("");
     setFaPrimaryColor("#4f46e5"); setFaSecondaryColor("#06b6d4"); setFaAccentColor("#f59e0b");
@@ -356,6 +372,8 @@ function Dashboard() {
       toast.error("Envie todas as 4 variações de logo obrigatórias."); return;
     }
 
+    const fontError = typographyError(faTypography);
+    if (fontError) { toast.error(fontError); return; }
     setIsGeneratingFlowA(true);
     const loadingToastId = toast.loading("A IA está analisando o briefing e gerando o manual...");
 
@@ -396,6 +414,7 @@ function Dashboard() {
         values: manualContent.values,
         palette: manualContent.palette,
         customDomain: faCustomDomain.trim() || undefined,
+        typography: faTypography,
         flow: "A",
         briefing,
         createdAt: new Date().toISOString(),
@@ -417,6 +436,8 @@ function Dashboard() {
   // ── Flow B handlers ──
   const getFlowBBriefing = (): Partial<BriefingData> => ({
     nome: fbNome, nicho: fbNicho, publicoAlvo: fbPublicoAlvo,
+    logoFontFamily: resolveTypography(fbTypography, { nicho: fbNicho, estiloVisual: fbEstiloVisual, personalidade: fbPersonalidade, tomDeVoz: fbTomDeVoz }).logo.family,
+    logoFontWeight: resolveTypography(fbTypography, { nicho: fbNicho, estiloVisual: fbEstiloVisual, personalidade: fbPersonalidade, tomDeVoz: fbTomDeVoz }).logo.weight,
     proposito: fbProposito || undefined, valores: fbValores || undefined,
     personalidade: fbPersonalidade || undefined, diferenciais: fbDiferenciais || undefined,
     referencias: fbReferencias || undefined, observacoes: fbObservacoes || undefined,
@@ -425,6 +446,7 @@ function Dashboard() {
   });
 
   const resetFlowB = () => {
+    setFbTypography(emptyTypography());
     setFlowBStep("briefing");
     setFbNome(""); setFbNicho(""); setFbPublicoAlvo(""); setFbProposito("");
     setFbValores(""); setFbPersonalidade(""); setFbDiferenciais("");
@@ -438,15 +460,19 @@ function Dashboard() {
       toast.error("Preencha os campos obrigatórios: Nome, Nicho e Público-alvo.");
       return;
     }
+    const fontError = typographyError(fbTypography);
+    if (fontError) { toast.error(fontError); return; }
     setFlowBStep("loading-logos");
     try {
       const result = await generateLogosWithAI({ data: getFlowBBriefing() as BriefingData });
-      setGeneratedLogos(result.logos);
+      const typography = resolveTypography(fbTypography, getFlowBBriefing());
+      const logos = await Promise.all(result.logos.map(async logo => ({ ...logo, svgCode: await embedLogoFont(logo.svgCode, typography.logo) })));
+      setGeneratedLogos(logos as [GeneratedLogo, GeneratedLogo]);
       setSelectedLogoId(result.logos[0].id);
       setFlowBStep("logos");
     } catch (err) {
       console.error(err);
-      toast.error("Erro ao gerar logos. Verifique a conexão e tente novamente.");
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar logos. Verifique a conexão e tente novamente.");
       setFlowBStep("briefing");
     }
   };
@@ -460,8 +486,9 @@ function Dashboard() {
     setIsRefining(true);
     try {
       const refined = await refineLogoWithAI({
-        data: { briefing: getFlowBBriefing() as BriefingData, existingSvg: selectedLogo.svgCode, refinementNotes },
+        data: { briefing: getFlowBBriefing() as BriefingData, existingSvg: selectedLogo.svgCode.replace(/@font-face\s*\{[^}]*\}/g, ""), refinementNotes },
       });
+      refined.svgCode = await embedLogoFont(refined.svgCode, resolveTypography(fbTypography, getFlowBBriefing()).logo);
       setGeneratedLogos(prev => {
         if (!prev) return prev;
         const updated = prev.map(l => l.id === selectedLogoId ? refined : l);
@@ -481,12 +508,14 @@ function Dashboard() {
     setIsRegenerating(true);
     try {
       const result = await regenerateAllLogosWithAI({ data: getFlowBBriefing() as BriefingData });
-      setGeneratedLogos(result.logos);
+      const typography = resolveTypography(fbTypography, getFlowBBriefing());
+      const logos = await Promise.all(result.logos.map(async logo => ({ ...logo, svgCode: await embedLogoFont(logo.svgCode, typography.logo) })));
+      setGeneratedLogos(logos as [GeneratedLogo, GeneratedLogo]);
       setSelectedLogoId(result.logos[0].id);
       setRefinementNotes("");
       toast.success("Novas opções geradas!");
     } catch (err) {
-      toast.error("Erro ao regerar logos.");
+      toast.error(err instanceof Error ? err.message : "Erro ao regerar logos.");
     } finally {
       setIsRegenerating(false);
     }
@@ -530,6 +559,7 @@ function Dashboard() {
         promise: manualContent.promise,
         values: manualContent.values,
         palette: manualContent.palette,
+        typography: resolveTypography(fbTypography, briefing),
         flow: "B",
         briefing: briefing as BriefingData,
         createdAt: new Date().toISOString(),
@@ -1041,6 +1071,8 @@ function Dashboard() {
                 </div>
               </div>
 
+              <TypographyFields value={faTypography} onChange={setFaTypography} />
+
               {/* Paleta */}
               <div>
                 <h3 className="text-xs font-mono uppercase tracking-widest text-primary border-b border-border/80 pb-2 mb-4">Paleta de Cores</h3>
@@ -1234,6 +1266,8 @@ function Dashboard() {
                     </div>
                   </div>
                 </div>
+
+                <TypographyFields value={fbTypography} onChange={setFbTypography} automatic suggestions={resolveTypography(fbTypography, getFlowBBriefing())} />
 
                 {/* Actions */}
                 <div className="flex justify-end gap-3 pt-4 border-t border-border">
